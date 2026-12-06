@@ -1,0 +1,13 @@
+train: train/images
+val: valid/images
+test: test/images
+
+nc: 1
+names: ['Deer']
+
+roboflow:
+  workspace: aidans-workspace-zwt7d
+  project: deer-8swm3-mgbhe
+  version: 1
+  license: CC BY 4.0
+  url: https://universe.roboflow.com/aidans-workspace-zwt7d/deer-8swm3-mgbhe/dataset/1
