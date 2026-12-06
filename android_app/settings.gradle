@@ -1,0 +1,9 @@
+// settings.gradle
+rootProject.name = "WildlifeDroneMissionControl"
+include ':app'
+dependencyResolutionManagement {
+    repositories {
+        google()
+        mavenCentral()
+    }
+}

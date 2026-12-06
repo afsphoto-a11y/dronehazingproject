@@ -1,0 +1,73 @@
+// app/build.gradle
+// -------------------
+// NOTE: DJI Mobile SDK v5's exact Maven coordinates and required Gradle
+// plugin setup change between releases -- always cross-check against
+// https://developer.dji.com/doc/mobile-sdk-tutorial/en/ and the official
+// DJI-Mobile-SDK-V5 GitHub sample project's build.gradle before trusting
+// the dji-sdk-v5 lines below. Everything else here (Retrofit, coroutines,
+// AndroidX) is standard and safe to use as-is.
+
+plugins {
+    id 'com.android.application'
+    id 'org.jetbrains.kotlin.android'
+}
+android {
+        packaging {
+            resources {
+                excludes += setOf(
+                        "META-INF/DEPENDENCIES",
+                        "META-INF/LICENSE",
+                        "META-INF/LICENSE.txt",
+                        "META-INF/license.txt",
+                        "META-INF/NOTICE",
+                        "META-INF/NOTICE.txt",
+                        "META-INF/notice.txt"
+                )
+            }
+        }
+    }
+    namespace 'com.wildlifedrone.missioncontrol'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId "com.wildlifedrone.missioncontrol"
+        minSdk 26          // DJI Mobile SDK v5 requires a relatively recent minSdk; verify current minimum
+        targetSdk 34
+        versionCode 1
+        versionName "1.0"
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+
+    kotlinOptions {
+        jvmTarget = '1.8'
+    }
+}
+
+dependencies {
+    // AndroidX / Kotlin basics
+    implementation 'androidx.core:core-ktx:1.13.1'
+    implementation 'androidx.appcompat:appcompat:1.7.0'
+    implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1'
+
+    // Networking (talking to the Mission Controller)
+    implementation 'com.squareup.retrofit2:retrofit:2.11.0'
+    implementation 'com.squareup.retrofit2:converter-gson:2.11.0'
+    implementation 'com.squareup.okhttp3:logging-interceptor:4.12.0'
+
+    // DJI Mobile SDK v5 -- VERIFY these coordinates against DJI's current
+    // official setup guide before building; SDK versions and artifact
+    // names change over time.
+    // implementation 'com.dji:dji-sdk-v5-aircraft:5.x.x'
+    // implementation 'com.dji:dji-sdk-v5-networkImp:5.x.x'
+    // compileOnly 'com.dji:dji-sdk-v5-provided:5.x.x'
+}
