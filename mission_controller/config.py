@@ -22,3 +22,8 @@ MISSION_CONFIDENCE_THRESHOLD = 0.60
 # pending/dispatched/in_progress -- prevents launching multiple simultaneous
 # missions off the back of rapid-fire detections from the same event.
 ONE_ACTIVE_MISSION_AT_A_TIME = True
+
+# A mission that is still pending/dispatched/in_progress after this many
+# seconds is marked failed ("expired"). Without this, an app crash mid-flight
+# would leave a mission "active" forever and block every future mission.
+MISSION_EXPIRY_SECONDS = 1800

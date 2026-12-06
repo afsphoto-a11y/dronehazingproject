@@ -41,6 +41,21 @@ class DetectionEventIn(BaseModel):
     camera_lat: Optional[float] = None
     camera_lon: Optional[float] = None
 
+    # Extra context from the AI layer (stored in the raw event JSON on the
+    # Pi; not currently saved in the controller's database).
+    camera_id: Optional[str] = None
+    species_counts: Optional[dict] = None
+
+
+class ManualTriggerIn(BaseModel):
+    """Request body for POST /api/missions/manual (a human-initiated mission)."""
+    label: str = "manual"                    # e.g. "goose", "deer", "trial_A" -- stored with the event
+    notes: Optional[str] = None              # free text for your records
+    altitude_m: Optional[float] = None       # override config.DEFAULT_ALTITUDE_M
+    leg_length_m: Optional[float] = None     # override config.SURVEY_LEG_LENGTH_M
+    home_lat: Optional[float] = None         # override config.HOME_LAT / HOME_LON
+    home_lon: Optional[float] = None
+
 
 # ---------------------------------------------------------------------------
 # Outgoing to the caller of POST /api/detections

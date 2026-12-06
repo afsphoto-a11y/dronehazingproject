@@ -22,7 +22,7 @@ Interactive API docs will then be at http://<host>:8000/docs
 from typing import List
 
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 
 import config
 import database as db
@@ -30,6 +30,7 @@ from mission_planner import generate_square_survey_mission, estimate_mission_dur
 from schemas import (
     DetectionEventIn,
     DetectionEventOut,
+    ManualTriggerIn,
     MissionOut,
     MissionStatusUpdate,
     TelemetryIn,
@@ -89,6 +90,8 @@ def receive_detection(event: DetectionEventIn):
     The detection is ALWAYS stored, even if it doesn't trigger a mission,
     so nothing is lost for later research analysis.
     """
+    db.expire_stale_missions(config.MISSION_EXPIRY_SECONDS)
+
     detection_id = db.insert_detection(
         detection_timestamp=event.timestamp,
         frame_path=event.frame_path,
@@ -139,6 +142,78 @@ def receive_detection(event: DetectionEventIn):
     )
 
 
+@app.post("/api/missions/manual", response_model=DetectionEventOut)
+def manual_trigger(req: ManualTriggerIn = ManualTriggerIn()):
+    """
+    Starts a mission on demand, with no camera detection involved -- for
+    scheduled/experimental flights. It is logged as a detection with
+    frame_path="manual" and confidence 1.0, so it appears in the same
+    tables (and analysis exports) as camera-triggered events, clearly marked.
+
+    Safety rule kept: if a mission is already pending/dispatched/in_progress,
+    this is refused (HTTP 409) rather than queuing a second flight.
+    """
+    db.expire_stale_missions(config.MISSION_EXPIRY_SECONDS)
+    if db.has_active_mission():
+        raise HTTPException(status_code=409, detail="A mission is already pending or in progress.")
+
+    altitude = req.altitude_m if req.altitude_m is not None else config.DEFAULT_ALTITUDE_M
+    leg = req.leg_length_m if req.leg_length_m is not None else config.SURVEY_LEG_LENGTH_M
+    home_lat = req.home_lat if req.home_lat is not None else config.HOME_LAT
+    home_lon = req.home_lon if req.home_lon is not None else config.HOME_LON
+
+    try:
+        waypoints = generate_square_survey_mission(home_lat, home_lon, altitude_m=altitude, leg_length_m=leg)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    duration_s = estimate_mission_duration_seconds(waypoints)
+
+    from datetime import datetime, timezone
+    detection_id = db.insert_detection(
+        detection_timestamp=datetime.now(timezone.utc).isoformat(),
+        frame_path="manual",
+        detections=[{"label": req.label, "confidence": 1.0, "bbox": [0, 0, 0, 0],
+                     "source": "manual", "notes": req.notes}],
+        max_confidence=1.0,
+        triggered_mission=True,
+    )
+    mission_id = db.insert_mission(
+        detection_id=detection_id, home_lat=home_lat, home_lon=home_lon, altitude_m=altitude,
+        waypoints=[wp.to_dict() for wp in waypoints], estimated_duration_s=duration_s,
+    )
+    return DetectionEventOut(
+        detection_id=detection_id, mission_created=True,
+        mission=_mission_row_to_out(db.get_mission(mission_id)),
+    )
+
+
+_TRIGGER_PAGE = """<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Manual trigger</title>
+<style>body{font-family:sans-serif;max-width:480px;margin:2em auto;padding:0 1em}
+input,select,button{font-size:1.1em;width:100%;padding:.7em;margin:.4em 0;box-sizing:border-box}
+button{background:#1a7f37;color:#fff;border:0;border-radius:8px}pre{background:#eee;padding:.7em;white-space:pre-wrap}
+#st{font-weight:bold}</style></head><body>
+<h2>Start a mission</h2><div id="st">Checking status...</div>
+<select id="label"><option>goose</option><option>deer</option><option>manual</option><option>test</option></select>
+<input id="notes" placeholder="Notes (trial name, conditions...)">
+<button onclick="go()">START MISSION</button><pre id="out"></pre>
+<script>
+async function st(){try{const r=await fetch('/api/missions?limit=1');const m=await r.json();
+document.getElementById('st').textContent=m.length?('Last mission #'+m[0].id+': '+m[0].status):'No missions yet';}catch(e){}}
+async function go(){if(!confirm('Start a drone mission now?'))return;
+const r=await fetch('/api/missions/manual',{method:'POST',headers:{'Content-Type':'application/json'},
+body:JSON.stringify({label:document.getElementById('label').value,notes:document.getElementById('notes').value||null})});
+const j=await r.json();document.getElementById('out').textContent=r.ok?('Mission '+j.mission.id+' created. The app will pick it up.'):('Not started: '+(j.detail||r.status));st();}
+st();setInterval(st,5000);
+</script></body></html>"""
+
+
+@app.get("/trigger", response_class=HTMLResponse)
+def trigger_page():
+    """Phone-friendly page with a button that starts a manual mission."""
+    return _TRIGGER_PAGE
+
+
 @app.get("/api/detections")
 def get_detections(limit: int = 100):
     return db.list_detections(limit=limit)
@@ -155,6 +230,7 @@ def get_pending_mission():
     it 'dispatched' so a second poll (or a slow network retry) doesn't
     hand the same mission out twice. Returns 404 if there's nothing to fly.
     """
+    db.expire_stale_missions(config.MISSION_EXPIRY_SECONDS)
     mission_row = db.get_next_pending_mission()
     if not mission_row:
         raise HTTPException(status_code=404, detail="No pending missions.")

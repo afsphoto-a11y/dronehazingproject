@@ -1,16 +1,18 @@
 """
 event_emitter.py
 -----------------
-Takes validated detections and turns them into a DetectionEvent -- the
-data contract between the AI Detection Layer (Layer 2) and the Mission
-Controller (Layer 3).
+Turns validated detections into a DetectionEvent -- the data contract
+between the AI Detection Layer (Layer 2) and the Mission Controller
+(Layer 3) -- saves it locally, and forwards it to the Mission Controller.
 
-Keeping this contract explicit and version-stable here means the FastAPI
-service you build next just needs to accept this JSON shape on its
-`/api/detections` endpoint.
+Local saving always happens first, so no detection is lost if the
+controller is down.
 """
 
 import json
+import re
+import time
+from collections import Counter
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import List, Optional
@@ -26,6 +28,10 @@ class DetectionEvent:
     detections: List[dict]
     max_confidence: float
     triggered_mission: bool = field(default=False)
+    camera_id: str = "cam0"
+    species_counts: dict = field(default_factory=dict)
+    camera_lat: Optional[float] = None
+    camera_lon: Optional[float] = None
 
     def to_json(self) -> str:
         return json.dumps(asdict(self), indent=2)
@@ -34,32 +40,44 @@ class DetectionEvent:
 class EventEmitter:
     def __init__(self, events_dir: Path = config.EVENTS_DIR):
         self.events_dir = events_dir
-        self._event_count = 0
+        self._last_mission_request = None   # time.monotonic() of last mission-triggering event
 
-    def build_event(self, timestamp: str, frame_path: Path, detections: List[Detection]) -> DetectionEvent:
-        # Cast to native Python float/bool -- numpy scalar types (float64,
-        # bool_) are not JSON-serializable and silently sneak in via the
-        # detector's numpy-based confidence math.
+    def build_event(self, timestamp: str, frame_path: Path, detections: List[Detection],
+                    camera_id: str = "cam0") -> DetectionEvent:
+        # Native Python types only -- numpy scalars are not JSON-serializable.
         max_conf = float(max((d.confidence for d in detections), default=0.0))
         return DetectionEvent(
             timestamp=timestamp,
             frame_path=str(frame_path),
             detections=[asdict(d) for d in detections],
             max_confidence=round(max_conf, 3),
-            triggered_mission=bool(max_conf >= config.CONFIDENCE_THRESHOLD),
+            triggered_mission=self._should_request_mission(max_conf),
+            camera_id=camera_id,
+            species_counts=dict(Counter(d.label for d in detections)),
+            camera_lat=config.CAMERA_LAT,
+            camera_lon=config.CAMERA_LON,
         )
 
+    def _should_request_mission(self, max_conf: float) -> bool:
+        """True only if confident enough AND the mission cooldown has elapsed."""
+        if max_conf < config.CONFIDENCE_THRESHOLD:
+            return False
+        now = time.monotonic()
+        if (self._last_mission_request is not None
+                and now - self._last_mission_request < config.MISSION_COOLDOWN_SECONDS):
+            return False
+        self._last_mission_request = now
+        return True
+
     def emit(self, event: DetectionEvent) -> Path:
-        """Persists the event locally and (optionally) forwards it to the
-        Mission Controller. Local persistence always happens first so no
-        detection is ever lost if the Mission Controller is unreachable."""
-        self._event_count += 1
-        event_path = self.events_dir / f"event_{self._event_count:06d}.json"
+        """Persists the event locally and (optionally) forwards it."""
+        stamp = re.sub(r"[^0-9T]", "", event.timestamp.split("+")[0])  # keeps microseconds: unique per event
+        event_path = self.events_dir / f"event_{stamp}_{event.camera_id}.json"
         event_path.write_text(event.to_json())
 
-        print(f"[event_emitter] {event.timestamp} | "
-              f"animals detected: {len(event.detections)} | "
-              f"max_confidence: {event.max_confidence} | saved -> {event_path.name}")
+        print(f"[event] {event.timestamp} | {event.camera_id} | {event.species_counts} | "
+              f"max_conf={event.max_confidence} | mission_requested={event.triggered_mission} | "
+              f"saved {event_path.name}", flush=True)
 
         if config.SEND_TO_MISSION_CONTROLLER:
             self._send_to_mission_controller(event)
@@ -70,8 +88,7 @@ class EventEmitter:
         try:
             import requests
         except ImportError:
-            print("[event_emitter] `requests` not installed; skipping Mission Controller POST. "
-                  "Run `pip install requests` to enable this.")
+            print("[event] `requests` not installed; skipping Mission Controller POST.", flush=True)
             return None
 
         try:
@@ -82,8 +99,10 @@ class EventEmitter:
                 timeout=5,
             )
             response.raise_for_status()
-            print(f"[event_emitter] forwarded to Mission Controller -> {response.status_code}")
-            return response.json()
-        except Exception as exc:
-            print(f"[event_emitter] failed to reach Mission Controller: {exc}")
+            body = response.json()
+            print(f"[event] sent to Mission Controller -> detection_id={body.get('detection_id')} "
+                  f"mission_created={body.get('mission_created')}", flush=True)
+            return body
+        except Exception as exc:  # noqa: BLE001
+            print(f"[event] could not reach Mission Controller (event is saved locally): {exc}", flush=True)
             return None

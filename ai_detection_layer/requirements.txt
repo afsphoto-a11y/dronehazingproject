@@ -1,9 +1,6 @@
-# Minimum to run with StubDetector (offline development / testing)
-numpy
+# numpy must stay below 2: the Raspberry Pi camera library (installed from apt)
+# is built against numpy 1.x and breaks with numpy 2.
+numpy<2
 pillow
-
-# Uncomment to use the real YOLOv8 backend:
-# ultralytics
-
-# Uncomment to enable forwarding events to the Mission Controller:
-# requests
+ultralytics
+requests

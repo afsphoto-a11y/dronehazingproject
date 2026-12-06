@@ -1,92 +1,73 @@
 """
 mock_camera.py
 ---------------
-Simulates the "Wildlife Monitoring Layer" (fixed camera / camera trap) so
-you can develop and test the rest of the pipeline before real hardware is
-available.
+Simulates a camera so the rest of the pipeline can be tested on a laptop
+with no hardware (set WILDLIFE_CAMERA=mock). Same interface as PiCamera:
+capture_frame() -> Frame (BGR image).
 
-Design goal: this class exposes the SAME interface a real camera wrapper
-would (a `capture_frame()` method returning a numpy image array + metadata),
-so main.py never needs to know whether it's talking to a mock or a real
-camera. When your IP camera / camera trap arrives, write a `RealCamera`
-class with the same method signature and swap it in `main.py`.
+Note the mock draws plain dark ellipses. It only exists to exercise the
+plumbing; the real models may or may not react to it. To test the models
+on real wildlife photos use test_images.py, or WILDLIFE_CAMERA=folder.
 """
 
 import random
-import time
-from dataclasses import dataclass
-from datetime import datetime, timezone
-from pathlib import Path
 
 import numpy as np
-from PIL import Image, ImageDraw
 
 import config
-
-
-@dataclass
-class Frame:
-    image: np.ndarray        # HxWx3 uint8 array, RGB
-    timestamp: str            # ISO-8601 UTC
-    frame_path: Path          # where the raw frame was saved to disk
+from camera_base import Frame, utc_now_iso
 
 
 class MockCamera:
-    """
-    Generates synthetic frames. Most frames are "empty field" noise.
-    Occasionally (controlled by `animal_probability`) a simple shape is
-    drawn to simulate an animal entering the frame, so the detector has
-    something plausible to react to during testing.
-    """
-
-    def __init__(
-        self,
-        width: int = config.FRAME_WIDTH,
-        height: int = config.FRAME_HEIGHT,
-        animal_probability: float = 0.35,
-    ):
+    def __init__(self, camera_id: str = "cam0", width: int = 640, height: int = 480,
+                 animal_probability: float = 0.35):
+        self.camera_id = camera_id
         self.width = width
         self.height = height
         self.animal_probability = animal_probability
-        self._frame_count = 0
-
-    def _generate_background(self) -> Image.Image:
-        # Simple mottled green/brown "field" background. Kept bright and
-        # low-variance so it doesn't randomly cross the StubDetector's
-        # darkness threshold -- only the drawn "animal" blob should do that.
-        base = np.random.randint(140, 200, (self.height, self.width, 3), dtype=np.uint8)
-        base[:, :, 1] = np.clip(base[:, :, 1] + 20, 0, 255)  # push toward green
-        return Image.fromarray(base, mode="RGB")
-
-    def _maybe_draw_animal(self, img: Image.Image) -> bool:
-        """Randomly draws a silhouette to simulate an animal. Returns True if drawn."""
-        if random.random() > self.animal_probability:
-            return False
-
-        draw = ImageDraw.Draw(img)
-        cx = random.randint(self.width // 4, 3 * self.width // 4)
-        cy = random.randint(self.height // 4, 3 * self.height // 4)
-        w = random.randint(60, 160)
-        h = random.randint(40, 100)
-        color = (random.randint(10, 50), random.randint(10, 40), random.randint(10, 40))
-        draw.ellipse([cx - w // 2, cy - h // 2, cx + w // 2, cy + h // 2], fill=color)
-        return True
 
     def capture_frame(self) -> Frame:
-        """Captures (generates) a single frame and saves it to disk."""
-        img = self._generate_background()
-        self._maybe_draw_animal(img)
+        img = np.random.randint(140, 200, (self.height, self.width, 3), dtype=np.uint8)
+        img[:, :, 1] = np.clip(img[:, :, 1] + 20, 0, 255)
 
-        self._frame_count += 1
-        timestamp = datetime.now(timezone.utc).isoformat()
-        filename = f"frame_{self._frame_count:06d}.jpg"
-        frame_path = config.CAPTURED_FRAMES_DIR / filename
-        img.save(frame_path, format="JPEG", quality=85)
+        if random.random() <= self.animal_probability:
+            cx = random.randint(self.width // 4, 3 * self.width // 4)
+            cy = random.randint(self.height // 4, 3 * self.height // 4)
+            w = random.randint(60, 160)
+            h = random.randint(40, 100)
+            yy, xx = np.ogrid[:self.height, :self.width]
+            mask = ((xx - cx) / (w / 2)) ** 2 + ((yy - cy) / (h / 2)) ** 2 <= 1
+            img[mask] = (random.randint(10, 40), random.randint(10, 40), random.randint(10, 50))
 
-        return Frame(image=np.array(img), timestamp=timestamp, frame_path=frame_path)
+        return Frame(image=img, timestamp=utc_now_iso(), camera_id=self.camera_id)
 
-    def stream(self, interval_seconds: float = config.CAPTURE_INTERVAL_SECONDS):
-        """Generator that yields a new Frame every `interval_seconds`."""
-        while True:
-            yield self.capture_frame()
-            time.sleep(interval_seconds)
+    def close(self):
+        pass
+
+
+class FolderCamera:
+    """
+    Replays still images from a folder as if they were live camera frames
+    (set WILDLIFE_CAMERA=folder and WILDLIFE_FOLDER=/path/to/images). Lets
+    you test the whole pipeline -- real models, events, Mission Controller --
+    with real wildlife photos, before or without the physical cameras.
+    """
+
+    def __init__(self, folder, camera_id: str = "cam0"):
+        from pathlib import Path
+        self.camera_id = camera_id
+        self.files = sorted(p for p in Path(folder).iterdir()
+                            if p.suffix.lower() in (".jpg", ".jpeg", ".png"))
+        if not self.files:
+            raise RuntimeError(f"No images found in {folder}")
+        self._i = 0
+
+    def capture_frame(self) -> Frame:
+        import cv2
+        path = self.files[self._i % len(self.files)]
+        self._i += 1
+        img = cv2.imread(str(path))  # BGR
+        return Frame(image=img, timestamp=utc_now_iso(), camera_id=self.camera_id)
+
+    def close(self):
+        pass

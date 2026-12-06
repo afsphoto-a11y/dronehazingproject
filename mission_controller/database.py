@@ -190,6 +190,25 @@ def has_active_mission() -> bool:
         return row["cnt"] > 0
 
 
+def expire_stale_missions(max_age_seconds: float) -> int:
+    """Marks unfinished missions older than max_age_seconds as failed. Returns how many."""
+    now = datetime.now(timezone.utc)
+    expired = 0
+    with get_connection() as conn:
+        rows = conn.execute(
+            "SELECT id, created_at FROM missions WHERE status IN ('pending', 'dispatched', 'in_progress')"
+        ).fetchall()
+        for row in rows:
+            created = datetime.fromisoformat(row["created_at"])
+            if (now - created).total_seconds() > max_age_seconds:
+                conn.execute(
+                    "UPDATE missions SET status = 'failed', completed_at = ?, result_notes = ? WHERE id = ?",
+                    (_now_iso(), "expired: not completed in time", row["id"]),
+                )
+                expired += 1
+    return expired
+
+
 def update_mission_status(
     mission_id: int,
     status: str,

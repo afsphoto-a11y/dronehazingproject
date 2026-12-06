@@ -1,0 +1,22 @@
+# Python
+__pycache__/
+*.pyc
+venv/
+.venv/
+
+# Runtime data (stays on the Pi)
+ai_detection_layer/data/
+mission_controller/data/
+*.db
+
+# Android / local machine files
+android_app/local.properties
+android_app/build/
+android_app/.gradle/
+.gradle/
+.idea/
+
+# Training run output and R history
+runs/
+.Rhistory
+*.cache

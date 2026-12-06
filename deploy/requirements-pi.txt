@@ -1,0 +1,9 @@
+# Everything the Pi needs, for both the detector and the mission controller.
+# numpy must stay below 2 (the apt-installed Pi camera library needs numpy 1.x).
+numpy<2
+pillow
+ultralytics
+requests
+fastapi
+uvicorn[standard]
+pydantic

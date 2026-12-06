@@ -1,0 +1,20 @@
+[Unit]
+Description=Wildlife AI Detection Layer (2 cameras, goose + deer models)
+After=network.target wildlife-controller.service
+
+[Service]
+Type=simple
+User=@USER@
+WorkingDirectory=@REPO@/ai_detection_layer
+Environment=PYTHONUNBUFFERED=1
+# Optional overrides (uncomment / edit, then: sudo systemctl daemon-reload && sudo systemctl restart wildlife-detector)
+#Environment=WILDLIFE_CONF=0.55
+#Environment=WILDLIFE_DATA_DIR=/mnt/ssd/wildlife
+#Environment=WILDLIFE_CAMERA_LAT=39.6837
+#Environment=WILDLIFE_CAMERA_LON=-75.7497
+ExecStart=@REPO@/venv/bin/python main.py
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
