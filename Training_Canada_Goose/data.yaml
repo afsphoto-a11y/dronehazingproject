@@ -1,0 +1,13 @@
+train: train/images
+val: valid/images
+test: test/images
+
+nc: 1
+names: ['Canada_Goose']
+
+roboflow:
+  workspace: aidans-workspace-zwt7d
+  project: canada-goose-a9w7l-3yli1
+  version: 1
+  license: CC BY 4.0
+  url: https://universe.roboflow.com/aidans-workspace-zwt7d/canada-goose-a9w7l-3yli1/dataset/1
