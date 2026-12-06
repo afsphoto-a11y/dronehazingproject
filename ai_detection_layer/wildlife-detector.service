@@ -1,0 +1,14 @@
+[Unit]
+Description=Wildlife AI Detection Layer
+After=network.target
+
+[Service]
+Type=simple
+User=afsphoto
+WorkingDirectory=/home/afsphoto/ai_detection_layer
+ExecStart=/home/afsphoto/ai_detection_layer/venv/bin/python3 main.py
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
