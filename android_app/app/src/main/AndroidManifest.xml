@@ -1,58 +1,60 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="com.wildlifedrone.missioncontrol">
+    xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- Networking: talking to the Mission Controller and to DJI's servers
-         for the one-time SDK key validation. -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
-
-    <!-- Location: required by the DJI SDK for flight operations and no-fly-zone checks. -->
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
-
-    <!-- Storage: DJI SDK caches maps/no-fly-zone data and mission logs. -->
-    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
-    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" />
-
-    <!-- USB: required for wired connection to the remote controller. -->
-    <uses-permission android:name="android.permission.USB_PERMISSION" />
-
-    <!-- Foreground service: MissionPollingService runs continuously while
-         waiting for and executing missions. -->
+    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <!-- The RC-N1/N2 controller connects to the tablet over a USB accessory link. -->
+    <uses-feature android:name="android.hardware.usb.host" android:required="false" />
+    <uses-feature android:name="android.hardware.usb.accessory" android:required="true" />
 
     <application
+        android:name=".MApplication"
         android:allowBackup="false"
-        android:icon="@mipmap/ic_launcher"
         android:label="Wildlife Drone Mission Control"
         android:theme="@style/Theme.AppCompat.DayNight.NoActionBar"
-        android:usesCleartextTraffic="true">
-        <!-- usesCleartextTraffic=true because the Mission Controller is
-             typically reached over plain HTTP on a local network (e.g.
-             http://192.168.x.x:8000). Remove this and use HTTPS if the
-             Mission Controller is ever exposed beyond your local network. -->
+        android:usesCleartextTraffic="true"
+        tools:replace="android:allowBackup">
+        <!-- usesCleartextTraffic: the Pi is reached over plain HTTP on the local network. -->
 
-        <!-- *** REPLACE WITH YOUR ACTUAL DJI API KEY FROM developer.dji.com *** -->
+        <uses-library android:name="org.apache.http.legacy" android:required="false" />
+
+        <!-- Filled in from AIRCRAFT_API_KEY in android_app/local.properties -->
         <meta-data
             android:name="com.dji.sdk.API_KEY"
-            android:value="YOUR_DJI_API_KEY_HERE" />
+            android:value="${DJI_API_KEY}" />
 
         <activity
             android:name=".MainActivity"
-            android:exported="true">
+            android:exported="true"
+            android:launchMode="singleTask">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <intent-filter>
+                <action android:name="android.hardware.usb.action.USB_ACCESSORY_ATTACHED" />
+            </intent-filter>
+            <meta-data
+                android:name="android.hardware.usb.action.USB_ACCESSORY_ATTACHED"
+                android:resource="@xml/accessory_filter" />
         </activity>
 
         <service
             android:name=".service.MissionPollingService"
             android:exported="false"
             android:foregroundServiceType="location" />
-
     </application>
-
 </manifest>

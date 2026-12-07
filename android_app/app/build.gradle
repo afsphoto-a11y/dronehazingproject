@@ -1,73 +1,80 @@
 // app/build.gradle
-// -------------------
-// NOTE: DJI Mobile SDK v5's exact Maven coordinates and required Gradle
-// plugin setup change between releases -- always cross-check against
-// https://developer.dji.com/doc/mobile-sdk-tutorial/en/ and the official
-// DJI-Mobile-SDK-V5 GitHub sample project's build.gradle before trusting
-// the dji-sdk-v5 lines below. Everything else here (Retrofit, coroutines,
-// AndroidX) is standard and safe to use as-is.
+// Put your DJI app key in android_app/local.properties (gitignored):
+//     AIRCRAFT_API_KEY=your_key_from_developer.dji.com
+// The DJI developer-center app must be registered with this exact package name:
+//     com.wildlifedrone.missioncontrol
 
 plugins {
     id 'com.android.application'
     id 'org.jetbrains.kotlin.android'
 }
+
+def localProps = new Properties()
+def localFile = rootProject.file('local.properties')
+if (localFile.exists()) {
+    localFile.withInputStream { localProps.load(it) }
+}
+def djiKey = localProps.getProperty('AIRCRAFT_API_KEY', 'MISSING_API_KEY')
+def djiSdkVersion = '5.17.0'
+
 android {
-        packaging {
-            resources {
-                excludes += setOf(
-                        "META-INF/DEPENDENCIES",
-                        "META-INF/LICENSE",
-                        "META-INF/LICENSE.txt",
-                        "META-INF/license.txt",
-                        "META-INF/NOTICE",
-                        "META-INF/NOTICE.txt",
-                        "META-INF/notice.txt"
-                )
-            }
-        }
-    }
     namespace 'com.wildlifedrone.missioncontrol'
     compileSdk 34
 
     defaultConfig {
         applicationId "com.wildlifedrone.missioncontrol"
-        minSdk 26          // DJI Mobile SDK v5 requires a relatively recent minSdk; verify current minimum
+        minSdk 26
         targetSdk 34
-        versionCode 1
-        versionName "1.0"
+        versionCode 2
+        versionName "2.0"
+        manifestPlaceholders = [DJI_API_KEY: djiKey]
+        ndk { abiFilters 'arm64-v8a', 'armeabi-v7a' }
     }
 
     buildTypes {
-        release {
-            minifyEnabled false
-        }
+        release { minifyEnabled false }
     }
 
     compileOptions {
-        sourceCompatibility JavaVersion.VERSION_1_8
-        targetCompatibility JavaVersion.VERSION_1_8
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
     }
+    kotlinOptions { jvmTarget = '17' }
 
-    kotlinOptions {
-        jvmTarget = '1.8'
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true   // DJI's SDK needs extracted native libraries
+            keepDebugSymbols.addAll([
+                "*/*/libconstants.so", "*/*/libdji_innertools.so", "*/*/libdjibase.so",
+                "*/*/libDJICSDKCommon.so", "*/*/libDJIFlySafeCore-CSDK.so", "*/*/libdjifs_jni-CSDK.so",
+                "*/*/libDJIRegister.so", "*/*/libdjisdk_jni.so", "*/*/libDJIUpgradeCore.so",
+                "*/*/libDJIUpgradeJNI.so", "*/*/libDJIWaypointV2Core-CSDK.so", "*/*/libdjiwpv2-CSDK.so",
+                "*/*/libFlightRecordEngine.so", "*/*/libvideo-framing.so", "*/*/libwaypoint2.so",
+                "*/*/libDJIMOP.so", "*/*/libLocationUtils.so",
+            ])
+        }
+        resources {
+            excludes.addAll([
+                'META-INF/rxjava.properties', 'META-INF/DEPENDENCIES', 'META-INF/LICENSE',
+                'META-INF/LICENSE.txt', 'META-INF/license.txt', 'META-INF/NOTICE',
+                'META-INF/NOTICE.txt', 'META-INF/notice.txt',
+            ])
+        }
     }
 }
 
 dependencies {
-    // AndroidX / Kotlin basics
     implementation 'androidx.core:core-ktx:1.13.1'
     implementation 'androidx.appcompat:appcompat:1.7.0'
     implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1'
 
-    // Networking (talking to the Mission Controller)
+    // Talking to the Mission Controller on the Pi
     implementation 'com.squareup.retrofit2:retrofit:2.11.0'
     implementation 'com.squareup.retrofit2:converter-gson:2.11.0'
-    implementation 'com.squareup.okhttp3:logging-interceptor:4.12.0'
+    implementation 'com.squareup.okhttp3:okhttp:4.12.0'
 
-    // DJI Mobile SDK v5 -- VERIFY these coordinates against DJI's current
-    // official setup guide before building; SDK versions and artifact
-    // names change over time.
-    // implementation 'com.dji:dji-sdk-v5-aircraft:5.x.x'
-    // implementation 'com.dji:dji-sdk-v5-networkImp:5.x.x'
-    // compileOnly 'com.dji:dji-sdk-v5-provided:5.x.x'
+    // DJI Mobile SDK v5. The Mini 3 Pro is supported by MSDK v5 (virtual-stick control only;
+    // the aircraft has no built-in waypoint missions). Network + other parts come in transitively.
+    implementation "com.dji:dji-sdk-v5-aircraft:$djiSdkVersion"
+    compileOnly "com.dji:dji-sdk-v5-aircraft-provided:$djiSdkVersion"
 }

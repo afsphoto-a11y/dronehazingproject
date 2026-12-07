@@ -4,11 +4,10 @@ config.py (Mission Controller)
 Central settings for the Mission Controller service.
 """
 
-# GPS location of the drone launch platform. Used as the mission "home"
-# point when a DetectionEventIn doesn't include its own camera_lat/lon.
-# *** REPLACE WITH YOUR ACTUAL LAUNCH SITE COORDINATES BEFORE FLYING. ***
-HOME_LAT = 39.6837
-HOME_LON = -75.7497
+# NOTE: there is deliberately no HOME_LAT / HOME_LON here any more. The station
+# is mobile, so its position is entered each time it is moved (phone page
+# /trigger, or the Android app's "Set from drone GPS") and saved by
+# home_store.py in data/home.json. No mission is created until it is set.
 
 # Flight parameters, matching the architecture doc's stated defaults.
 DEFAULT_ALTITUDE_M = 5.0        # within the 4-6m survey altitude range

@@ -131,7 +131,7 @@ MAX_FRAMES_STORAGE_GB = _env_float("WILDLIFE_MAX_GB", 0.0)
 MIN_FREE_GB = _env_float("WILDLIFE_MIN_FREE_GB", 2.0)
 
 # Where the camera is (optional). If None, the Mission Controller uses its
-# own HOME_LAT / HOME_LON (the launch pad location).
+# saved station position (see mission_controller/home_store.py). NOTE: the controller ignores this for flights.
 CAMERA_LAT = _env_opt_float("WILDLIFE_CAMERA_LAT")
 CAMERA_LON = _env_opt_float("WILDLIFE_CAMERA_LON")
 

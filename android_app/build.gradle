@@ -1,22 +1,6 @@
-// Top-level build.gradle
-buildscript {
-    ext.kotlin_version = "1.9.24"
-    repositories {
-        google()
-        mavenCentral()
-    }
-    dependencies {
-        implementation("com.dji:dji-sdk-v5-aircraft:5.17.0")
-        compileOnly("com.dji:dji-sdk-v5-aircraft-provided:5.17.0")
-        runtimeOnly("com.dji:dji-sdk-v5-networkImp:5.17.0")
-}
-
-allprojects {
-    repositories {
-        google()
-        mavenCentral()
-        // DJI's SDK is typically pulled from Maven Central / JCenter mirror
-        // per their current setup guide -- add any DJI-specific repository
-        // here if their docs specify one for the v5 SDK release you use.
-    }
+// Top-level build file. Known-compatible set: Gradle 8.7 + AGP 8.5.2 + Kotlin 1.9.24 + JDK 17.
+// In Android Studio set Settings > Build Tools > Gradle > Gradle JDK to 17.
+plugins {
+    id 'com.android.application' version '8.5.2' apply false
+    id 'org.jetbrains.kotlin.android' version '1.9.24' apply false
 }

@@ -35,9 +35,8 @@ class DetectionEventIn(BaseModel):
     max_confidence: float = Field(ge=0.0, le=1.0)
     triggered_mission: bool
 
-    # Optional: camera GPS location. If your camera trap and drone launch
-    # pad are co-located, this can be omitted and config.HOME_LAT/LON used
-    # instead (see main.py). Include it if they can differ.
+    # Optional camera GPS. IGNORED for flight: missions always launch from the
+    # station position saved via /api/home (the station is mobile).
     camera_lat: Optional[float] = None
     camera_lon: Optional[float] = None
 
@@ -47,13 +46,20 @@ class DetectionEventIn(BaseModel):
     species_counts: Optional[dict] = None
 
 
+class HomeIn(BaseModel):
+    """Station (launch point) position, entered each time the station is moved."""
+    lat: float = Field(ge=-90.0, le=90.0)
+    lon: float = Field(ge=-180.0, le=180.0)
+    source: str = "manual"          # manual | drone_gps
+
+
 class ManualTriggerIn(BaseModel):
     """Request body for POST /api/missions/manual (a human-initiated mission)."""
     label: str = "manual"                    # e.g. "goose", "deer", "trial_A" -- stored with the event
     notes: Optional[str] = None              # free text for your records
     altitude_m: Optional[float] = None       # override config.DEFAULT_ALTITUDE_M
     leg_length_m: Optional[float] = None     # override config.SURVEY_LEG_LENGTH_M
-    home_lat: Optional[float] = None         # override config.HOME_LAT / HOME_LON
+    home_lat: Optional[float] = None         # override the saved station position
     home_lon: Optional[float] = None
 
 
@@ -82,6 +88,9 @@ class MissionOut(BaseModel):
     dispatched_at: Optional[str] = None
     completed_at: Optional[str] = None
     result_notes: Optional[str] = None
+    # Seconds since the mission was created, measured on the Pi's own clock, so the
+    # tablet can refuse stale missions without depending on its clock matching the Pi's.
+    age_s: Optional[float] = None
 
 
 class DetectionEventOut(BaseModel):

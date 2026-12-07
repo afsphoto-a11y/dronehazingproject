@@ -26,10 +26,12 @@ from fastapi.responses import HTMLResponse, JSONResponse
 
 import config
 import database as db
+import home_store
 from mission_planner import generate_square_survey_mission, estimate_mission_duration_seconds
 from schemas import (
     DetectionEventIn,
     DetectionEventOut,
+    HomeIn,
     ManualTriggerIn,
     MissionOut,
     MissionStatusUpdate,
@@ -52,7 +54,12 @@ def on_startup():
 def _mission_row_to_out(mission_row: dict) -> MissionOut:
     """Converts a raw sqlite row (dict) into the MissionOut response schema."""
     import json
+    from datetime import datetime, timezone
     waypoints_raw = json.loads(mission_row["waypoints_json"])
+    try:
+        age_s = (datetime.now(timezone.utc) - datetime.fromisoformat(mission_row["created_at"])).total_seconds()
+    except (ValueError, TypeError):
+        age_s = None
     return MissionOut(
         id=mission_row["id"],
         detection_id=mission_row["detection_id"],
@@ -66,6 +73,7 @@ def _mission_row_to_out(mission_row: dict) -> MissionOut:
         dispatched_at=mission_row["dispatched_at"],
         completed_at=mission_row["completed_at"],
         result_notes=mission_row["result_notes"],
+        age_s=age_s,
     )
 
 
@@ -114,8 +122,15 @@ def receive_detection(event: DetectionEventIn):
     if not should_launch:
         return DetectionEventOut(detection_id=detection_id, mission_created=False, mission=None)
 
-    home_lat = event.camera_lat if event.camera_lat is not None else config.HOME_LAT
-    home_lon = event.camera_lon if event.camera_lon is not None else config.HOME_LON
+    # The station is mobile: the launch position comes from what the operator
+    # entered for the current site (see /api/home), NOT from the event's
+    # camera_lat/lon or a hardcoded default, either of which could be stale.
+    home = home_store.get_home()
+    if home is None:
+        print("[controller] Detection NOT turned into a mission: station position not set. "
+              "Set it on http://<pi>:8000/trigger", flush=True)
+        return DetectionEventOut(detection_id=detection_id, mission_created=False, mission=None)
+    home_lat, home_lon = home["lat"], home["lon"]
 
     waypoints = generate_square_survey_mission(
         home_lat=home_lat,
@@ -159,8 +174,20 @@ def manual_trigger(req: ManualTriggerIn = ManualTriggerIn()):
 
     altitude = req.altitude_m if req.altitude_m is not None else config.DEFAULT_ALTITUDE_M
     leg = req.leg_length_m if req.leg_length_m is not None else config.SURVEY_LEG_LENGTH_M
-    home_lat = req.home_lat if req.home_lat is not None else config.HOME_LAT
-    home_lon = req.home_lon if req.home_lon is not None else config.HOME_LON
+    if req.home_lat is not None and req.home_lon is not None:
+        home_lat, home_lon = req.home_lat, req.home_lon
+    else:
+        home = home_store.get_home()
+        if home is None:
+            raise HTTPException(
+                status_code=409,
+                detail="Station position not set. Enter it on the /trigger page (or set it from the drone in the app) first.",
+            )
+        home_lat, home_lon = home["lat"], home["lon"]
+    try:
+        home_store.validate(home_lat, home_lon)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
 
     try:
         waypoints = generate_square_survey_mission(home_lat, home_lon, altitude_m=altitude, leg_length_m=leg)
@@ -187,24 +214,73 @@ def manual_trigger(req: ManualTriggerIn = ManualTriggerIn()):
     )
 
 
+@app.get("/api/home")
+def get_home():
+    """Current station position (or {"set": false}). The Android app compares this against the drone's real GPS before flying."""
+    home = home_store.get_home()
+    if home is None:
+        return {"set": False}
+    return {"set": True, **home}
+
+
+@app.post("/api/home")
+def set_home(body: HomeIn):
+    """Saves the station position. Call this every time the station is moved."""
+    try:
+        record = home_store.set_home(body.lat, body.lon, body.source)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return {"set": True, **record}
+
+
 _TRIGGER_PAGE = """<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Manual trigger</title>
-<style>body{font-family:sans-serif;max-width:480px;margin:2em auto;padding:0 1em}
+<title>Drone station</title>
+<style>body{font-family:sans-serif;max-width:480px;margin:1.2em auto;padding:0 1em}
 input,select,button{font-size:1.1em;width:100%;padding:.7em;margin:.4em 0;box-sizing:border-box}
-button{background:#1a7f37;color:#fff;border:0;border-radius:8px}pre{background:#eee;padding:.7em;white-space:pre-wrap}
-#st{font-weight:bold}</style></head><body>
-<h2>Start a mission</h2><div id="st">Checking status...</div>
+button{background:#1a7f37;color:#fff;border:0;border-radius:8px}button.alt{background:#34495e}
+button:disabled{background:#aaa}pre{background:#eee;padding:.7em;white-space:pre-wrap}
+.box{border:1px solid #ccc;border-radius:10px;padding:.6em 1em;margin:1em 0}
+#home{font-weight:bold}.bad{color:#b00020}.ok{color:#1a7f37}small{color:#555}</style></head><body>
+<h2>1. Station position</h2>
+<div class="box"><div id="home">Checking...</div>
+<input id="pos" placeholder="Paste from Maps: 39.6837, -75.7497" autocomplete="off">
+<button onclick="saveHome()">SAVE STATION POSITION</button>
+<button class="alt" onclick="useGps()">Use this phone's GPS</button>
+<small>Do this every time the station is moved. Tip: in Google/Apple Maps, long-press the spot where the drone sits and copy the coordinates. Or use "Set from drone GPS" in the Android app.</small>
+<pre id="homeout"></pre></div>
+<h2>2. Start a mission</h2><div id="st">Checking status...</div>
 <select id="label"><option>goose</option><option>deer</option><option>manual</option><option>test</option></select>
 <input id="notes" placeholder="Notes (trial name, conditions...)">
-<button onclick="go()">START MISSION</button><pre id="out"></pre>
+<input id="alt" inputmode="decimal" placeholder="Altitude m (blank = default 5)">
+<input id="leg" inputmode="decimal" placeholder="Square side m (blank = default 20)">
+<button id="go" onclick="go()" disabled>START MISSION</button><pre id="out"></pre>
 <script>
+let homeSet=false;
+function ago(m){if(m<1)return 'just now';if(m<90)return Math.round(m)+' min ago';return (m/60).toFixed(1)+' h ago';}
+async function loadHome(){try{const j=await (await fetch('/api/home')).json();homeSet=!!j.set;
+const el=document.getElementById('home');
+if(j.set){el.className=j.age_minutes>720?'bad':'ok';el.textContent='Set: '+j.lat+', '+j.lon+' ('+ago(j.age_minutes)+(j.age_minutes>720?' - OLD, re-enter if you moved)':')');}
+else{el.className='bad';el.textContent='NOT SET - enter the station position below';}
+document.getElementById('go').disabled=!homeSet;}catch(e){}}
+async function post(lat,lon,src){const r=await fetch('/api/home',{method:'POST',headers:{'Content-Type':'application/json'},
+body:JSON.stringify({lat:lat,lon:lon,source:src})});const j=await r.json();
+document.getElementById('homeout').textContent=r.ok?'Saved.':('Not saved: '+(typeof j.detail==='string'?j.detail:'check the numbers'));loadHome();}
+function saveHome(){const p=document.getElementById('pos').value.trim().split(/[ ,;]+/).filter(Boolean);
+if(p.length!==2||isNaN(Number(p[0]))||isNaN(Number(p[1]))){document.getElementById('homeout').textContent='Enter two numbers: latitude then longitude, e.g. 39.6837, -75.7497';return;}
+post(Number(p[0]),Number(p[1]),'manual');}
+function useGps(){if(!navigator.geolocation){document.getElementById('homeout').textContent='This browser has no GPS access here. Paste coordinates instead.';return;}
+navigator.geolocation.getCurrentPosition(function(pos){document.getElementById('pos').value=pos.coords.latitude.toFixed(7)+', '+pos.coords.longitude.toFixed(7);
+document.getElementById('homeout').textContent='Phone GPS accuracy about '+Math.round(pos.coords.accuracy)+' m. Press SAVE if the phone is next to the drone.';},
+function(){document.getElementById('homeout').textContent='Phone GPS is blocked on plain http pages. Paste coordinates instead.';},{enableHighAccuracy:true,timeout:15000});}
 async function st(){try{const r=await fetch('/api/missions?limit=1');const m=await r.json();
 document.getElementById('st').textContent=m.length?('Last mission #'+m[0].id+': '+m[0].status):'No missions yet';}catch(e){}}
-async function go(){if(!confirm('Start a drone mission now?'))return;
+async function go(){if(!confirm('Start a drone mission now? Station position must be where the drone is sitting.'))return;
 const r=await fetch('/api/missions/manual',{method:'POST',headers:{'Content-Type':'application/json'},
-body:JSON.stringify({label:document.getElementById('label').value,notes:document.getElementById('notes').value||null})});
-const j=await r.json();document.getElementById('out').textContent=r.ok?('Mission '+j.mission.id+' created. The app will pick it up.'):('Not started: '+(j.detail||r.status));st();}
-st();setInterval(st,5000);
+body:JSON.stringify({label:document.getElementById('label').value,notes:document.getElementById('notes').value||null,
+altitude_m:document.getElementById('alt').value?Number(document.getElementById('alt').value):null,
+leg_length_m:document.getElementById('leg').value?Number(document.getElementById('leg').value):null})});
+const j=await r.json();document.getElementById('out').textContent=r.ok?('Mission '+j.mission.id+' created. The app will pick it up when armed.'):('Not started: '+(j.detail||r.status));st();}
+loadHome();st();setInterval(st,5000);setInterval(loadHome,15000);
 </script></body></html>"""
 
 
